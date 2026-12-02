@@ -1,0 +1,472 @@
+#compdef kiri
+
+# Description
+# -----------
+#  zsh completion for `kiri` CLI (https://github.com/libracoder/kiri)
+#  Handles Kiri-native commands, delegates `kiri compose` to `_kiri-compose`,
+#  and forwards Docker-compatible subcommands to `_docker` with `--context kiri`.
+
+__kiri_docker_passthrough() {
+    if ! (( $+functions[_docker] )); then
+        autoload -Uz +X _docker 2>/dev/null
+    fi
+    if (( $+functions[_docker] )); then
+        local service=docker
+        words=(docker --context kiri "$words[@]")
+        (( CURRENT += 2 ))
+        _docker
+        return $?
+    fi
+    _files
+}
+
+__kiri_machines() {
+    local -a machines
+    local status_json
+    status_json=$(kiri engine status --json 2>/dev/null)
+    [[ -z "$status_json" || "$status_json" == *'"stopped":true'* ]] && return 1
+    machines=(${${(f)"$(kiri machine list 2>/dev/null | tail -n +2)"}%%[[:space:]]*})
+    (( $#machines )) || return 1
+    _wanted machines expl 'machine' compadd -a machines
+}
+
+__kiri_commands() {
+    local -a kiri_cmds docker_cmds
+    kiri_cmds=(
+        'compose:Define and run multi-container applications on Kiri'
+        'start:Start Kiri after a Stop'
+        'engine:Start, stop, restart, or inspect Kiri'\''s engine'
+        'daemon:Run the Kiri engine daemon'
+        'ui:Open the Kiri window'
+        'setup:Set up Kiri CLI, context, plugins, and LaunchAgent'
+        'build-with:Select which builder docker build uses'
+        'builder:Select which builder kiri build uses (Forge or BuildKit)'
+        'forge:Run Kiri Forge (kiri-forge) directly'
+        'domains:Show or configure *.kiri.local router ports'
+        'storage:Show storage usage and reclaim unused VM disk space'
+        'registry:Manage insecure registries and Docker Hub mirrors'
+        'scan:Scan an image locally for vulnerabilities with Grype'
+        'update:Update Kiri or Forge (or update a container)'
+        'doctor:Check Kiri installation and diagnose issues'
+        'diag:View Kiri logs or generate a diagnostic report'
+        'share:Share a local port or container on the internet'
+        'k8s:Manage Kiri'\''s single-node Kubernetes (k3s) cluster'
+        'usb:Manage USB devices passed through to containers'
+        'machine:Manage long-lived Linux machines'
+        'vm:Inspect or configure macOS VM networking'
+        'import:Import images, volumes, and containers from OrbStack or Docker Desktop'
+        'bench:Benchmark container start latency'
+        'boot:Boot the guest kernel on its own and time stages'
+        'raw:Daemon-free container tools for testing Kiri'
+    )
+    docker_cmds=(
+        'run:Create and run a new container'
+        'ps:List containers'
+        'exec:Execute a command in a running container'
+        'logs:Fetch the logs of a container'
+        'build:Build an image from a Dockerfile'
+        'buildx:Docker Buildx'
+        'pull:Download an image from a registry'
+        'push:Upload an image to a registry'
+        'images:List images'
+        'stop:Stop one or more running containers'
+        'kill:Kill one or more running containers'
+        'restart:Restart one or more containers'
+        'rm:Remove one or more containers'
+        'rmi:Remove one or more images'
+        'create:Create a new container'
+        'attach:Attach local standard input, output, and error streams to a running container'
+        'wait:Block until one or more containers stop'
+        'rename:Rename a container'
+        'pause:Pause all processes within one or more containers'
+        'unpause:Unpause all processes within one or more containers'
+        'stats:Display a live stream of container(s) resource usage statistics'
+        'top:Display the running processes of a container'
+        'diff:Inspect changes to files or directories on a container'\''s filesystem'
+        'export:Export a container'\''s filesystem as a tar archive'
+        'commit:Create a new image from a container'\''s changes'
+        'cp:Copy files/folders between a container and the local filesystem'
+        'inspect:Return low-level information on Docker objects'
+        'container:Manage containers'
+        'image:Manage images'
+        'network:Manage networks'
+        'volume:Manage volumes'
+        'system:Manage Docker'
+        'events:Get real time events from the server'
+        'info:Display system-wide information'
+        'version:Show the Docker version information'
+        'login:Authenticate to a registry'
+        'logout:Log out from a registry'
+        'search:Search Docker Hub for images'
+        'tag:Create a tag TARGET_IMAGE that refers to SOURCE_IMAGE'
+        'save:Save one or more images to a tar archive'
+        'load:Load an image from a tar archive or STDIN'
+        'history:Show the history of an image'
+    )
+
+    _describe -t kiri-commands 'kiri command' kiri_cmds
+    _describe -t kiri-docker-commands 'docker command (on Kiri)' docker_cmds
+}
+
+__kiri_subcommand() {
+    integer ret=1
+
+    case "$words[1]" in
+        (compose)
+            words=(kiri-compose "${words[@]:1}")
+            _kiri-compose && ret=0
+            ;;
+        (engine)
+            local -a engine_cmds=(
+                'start:Start Kiri'\''s engine'
+                'stop:Stop containers and Kiri'\''s engine'
+                'restart:Restart Kiri'\''s engine'
+                'status:Inspect engine state without waking a sleeping VM'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-engine-commands 'engine command' engine_cmds && ret=0
+            elif [[ "$words[2]" == status ]]; then
+                _arguments '--json[Print status as JSON]' && ret=0
+            fi
+            ;;
+        (ui)
+            _arguments \
+                '--start[Start the VM as the window opens]' \
+                '--view=[Open a specific section]:view:(containers images volumes networks builds settings)' && ret=0
+            ;;
+        (setup)
+            _arguments \
+                '--use[Switch active docker context to kiri]' \
+                '--no-agent[Skip LaunchAgent setup]' \
+                '--no-profiles[Skip modifying shell profiles]' \
+                '--no-domains[Skip local domains setup]' \
+                '--domains[Configure local domains only]' \
+                '--docker-socket[Configure docker socket only]' \
+                '--uninstall[Uninstall Kiri setup]' && ret=0
+            ;;
+        (build-with)
+            _arguments '1:builder:(docker kiri status)' && ret=0
+            ;;
+        (builder)
+            local -a builder_cmds=(
+                'status:Show which builder kiri build uses and Forge version'
+                'use:Switch builder (forge, buildkit, or buildx builder name)'
+                'check:Check for a newer standalone kiri-forge release'
+                'update:Download, verify, and install the latest kiri-forge'
+                'ls:List buildx builder instances'
+                'prune:Remove build cache'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-builder-commands 'builder command' builder_cmds && ret=0
+            else
+                case "$words[2]" in
+                    (use)
+                        _arguments '2:builder:(forge buildkit kiri)' && ret=0
+                        ;;
+                    (update)
+                        _arguments '(-y --yes)'{-y,--yes}'[Confirm update without prompt]' && ret=0
+                        ;;
+                    (*)
+                        __kiri_docker_passthrough && ret=0
+                        ;;
+                esac
+            fi
+            ;;
+        (forge)
+            local -a forge_cmds=(
+                'build:Build with Forge'
+                'check:Check for a newer kiri-forge release'
+                'update:Download, verify, and install the latest kiri-forge'
+                'images:List Forge images'
+                'rmi:Remove Forge images'
+                'du:Show Forge disk usage'
+                'prune:Prune Forge build cache'
+                'version:Print Forge version'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-forge-commands 'forge command' forge_cmds
+                _directories && ret=0
+            elif [[ "$words[2]" == update ]]; then
+                _arguments '(-y --yes)'{-y,--yes}'[Confirm update without prompt]' && ret=0
+            else
+                _files && ret=0
+            fi
+            ;;
+        (domains)
+            local -a domains_cmds=(
+                'set:Move HTTP/HTTPS domain router ports'
+                'reset:Reset domain router ports to defaults (80 and 443)'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-domains-commands 'domains command' domains_cmds
+                _arguments '--json[Print as JSON]' && ret=0
+            elif [[ "$words[2]" == set ]]; then
+                _arguments \
+                    '--http=[HTTP router port]:port: ' \
+                    '--https=[HTTPS router port]:port: ' \
+                    '--json[Print as JSON]' && ret=0
+            else
+                _arguments '--json[Print as JSON]' && ret=0
+            fi
+            ;;
+        (storage)
+            local -a storage_cmds=(
+                'status:Show storage location, disk usage, and reclaimable space'
+                'reclaim:Reclaim unused VM disk space back to the host'
+            )
+            _describe -t kiri-storage-commands 'storage command' storage_cmds && ret=0
+            ;;
+        (registry)
+            local -a registry_cmds=(
+                'insecure:Manage insecure registries in daemon.json'
+                'mirror:Manage Docker Hub mirrors in daemon.json'
+            )
+            local -a registry_actions=(
+                'list:List configured entries'
+                'add:Add host or URL entries'
+                'remove:Remove host or URL entries'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-registry-commands 'registry command' registry_cmds
+                _arguments '--json[Print as JSON]' && ret=0
+            elif (( CURRENT == 3 )); then
+                _describe -t kiri-registry-actions 'registry action' registry_actions
+                _arguments '--json[Print as JSON]' && ret=0
+            else
+                _arguments '--json[Print as JSON]' && ret=0
+            fi
+            ;;
+        (scan)
+            _arguments \
+                '--json[Print full vulnerability report as JSON]' \
+                '--history[Show kept scans without scanning again]' \
+                '1:image: ' && ret=0
+            ;;
+        (update)
+            _arguments \
+                '--check[Only check whether an update is available]' \
+                '--forge[Update Kiri Forge]' \
+                '(-y --yes)'{-y,--yes}'[Confirm update without prompt]' && ret=0
+            ;;
+        (doctor)
+            _arguments '--json[Print diagnostics as JSON]' && ret=0
+            ;;
+        (diag)
+            local -a diag_cmds=(
+                'logs:View Kiri logs (UI, engine, CLI)'
+                'report:Generate a diagnostic report file'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-diag-commands 'diag command' diag_cmds && ret=0
+            elif [[ "$words[2]" == logs ]]; then
+                _arguments \
+                    '(-f --follow)'{-f,--follow}'[Follow log output]' \
+                    '--ui[Show UI logs]' \
+                    '--engine[Show engine logs]' \
+                    '--cli[Show CLI logs]' \
+                    '--errors[Keep only warnings and errors]' \
+                    '--op=[Filter by window operation ID]:op id: ' \
+                    '-n=[Number of lines to show (default 50)]:lines: ' && ret=0
+            elif [[ "$words[2]" == report ]]; then
+                _arguments \
+                    '--out=[Output path for report]:file:_files' \
+                    '--send[Send report to Kiri Cloud]' && ret=0
+            fi
+            ;;
+        (share)
+            local -a share_cmds=(
+                'reserve:Reserve NAME.runkiri.cloud'
+                'names:List reserved names and pending requests'
+                'release:Release a reserved name'
+                'login:Log in to Kiri Share'
+                'logout:Log out of Kiri Share'
+                'status:Show Kiri Share status'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-share-commands 'share command' share_cmds && ret=0
+            else
+                case "$words[2]" in
+                    (login)
+                        _arguments '--dev=[Developer login]:login: ' && ret=0
+                        ;;
+                    (status)
+                        _arguments '--json[Print status as JSON]' && ret=0
+                        ;;
+                    (*)
+                        _arguments \
+                            '--name=[Custom subdomain name]:name: ' \
+                            '--no-reserve[Do not reserve name]' \
+                            '--json[Print events as JSON lines]' && ret=0
+                        ;;
+                esac
+            fi
+            ;;
+        (k8s)
+            local -a k8s_cmds=(
+                'start:Start single-node Kubernetes cluster (k3s)'
+                'stop:Stop the Kubernetes cluster'
+                'status:Show cluster status'
+                'delete:Delete the Kubernetes cluster'
+                'set:Configure cluster network and k3s settings'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-k8s-commands 'k8s command' k8s_cmds && ret=0
+            else
+                case "$words[2]" in
+                    (start)
+                        _arguments '--use[Switch active kubectl context to kiri]' && ret=0
+                        ;;
+                    (status)
+                        _arguments '--json[Print status as JSON]' && ret=0
+                        ;;
+                    (set)
+                        _arguments \
+                            '--lan=[Expose cluster on LAN]:mode:(on off)' \
+                            '--tls-san=[Additional TLS SAN names]:names: ' \
+                            '--port=[API server port]:port: ' \
+                            '--version=[k3s version tag]:version: ' \
+                            '*--k3s-arg=[Extra argument for k3s]:arg: ' \
+                            '--clear-k3s-args[Clear extra k3s arguments]' && ret=0
+                        ;;
+                esac
+            fi
+            ;;
+        (usb)
+            local -a usb_cmds=(
+                'list:List USB devices'
+                'ls:List USB devices'
+                'attach:Attach USB device to the VM'
+                'detach:Detach USB device from the VM'
+                'helper:Manage USB helper'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-usb-commands 'usb command' usb_cmds && ret=0
+            elif [[ "$words[2]" == (list|ls) ]]; then
+                _arguments '--json[Print as JSON]' && ret=0
+            elif [[ "$words[2]" == helper ]]; then
+                _arguments '2:action:(remove)' && ret=0
+            fi
+            ;;
+        (machine)
+            local -a machine_cmds=(
+                'create:Create a Linux machine'
+                'list:List Linux machines'
+                'ls:List Linux machines'
+                'shell:Open a shell in a Linux machine'
+                'start:Start a Linux machine'
+                'stop:Stop a Linux machine'
+                'restart:Restart a Linux machine'
+                'delete:Delete a Linux machine'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-machine-commands 'machine command' machine_cmds && ret=0
+            else
+                case "$words[2]" in
+                    (create)
+                        _arguments \
+                            '--distro=[Linux distribution]:distro:(ubuntu debian alpine fedora arch rocky opensuse)' \
+                            '--image=[Custom container/VM image]:image: ' \
+                            '--systemd[Boot systemd as init]' \
+                            '1:machine name: ' && ret=0
+                        ;;
+                    (list|ls)
+                        _arguments '--json[Print as JSON]' && ret=0
+                        ;;
+                    (shell)
+                        _arguments \
+                            '1:machine:__kiri_machines' \
+                            '*::command: _normal' && ret=0
+                        ;;
+                    (start|stop|restart|delete)
+                        _arguments '1:machine:__kiri_machines' && ret=0
+                        ;;
+                esac
+            fi
+            ;;
+        (vm)
+            local -a vm_cmds=(
+                'status:Show VM networking settings and running state'
+                'set:Configure VM networking settings'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-vm-commands 'vm command' vm_cmds && ret=0
+            elif [[ "$words[2]" == set ]]; then
+                _arguments '--shared-nat=[Toggle macOS shared NAT]:mode:(on off)' && ret=0
+            fi
+            ;;
+        (import)
+            _arguments \
+                '--images[Import images]' \
+                '--volumes[Import volumes]' \
+                '--containers[Import containers]' \
+                '--list[List items available to import]' \
+                '--force[Force import even if in use or existing]' \
+                '1:source:(orbstack desktop-linux)' && ret=0
+            ;;
+        (bench)
+            _arguments \
+                '--runs=[Number of runs]:runs: ' \
+                '--image=[Container image to benchmark]:image: ' \
+                '--network=[Network mode]:network:(none bridge)' \
+                '--only=[Benchmark only one runtime]:runtime:(kiri orbstack docker)' && ret=0
+            ;;
+        (boot)
+            _arguments \
+                '--console[Show guest console output]' \
+                '--pings=[Number of pings]:count: ' && ret=0
+            ;;
+        (raw)
+            local -a raw_cmds=(
+                'run:Run a container in its own daemon-free guest'
+                'pull:Pull an image for raw mode'
+                'images:List raw images'
+                'rmi:Remove raw images'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t kiri-raw-commands 'raw command' raw_cmds && ret=0
+            elif [[ "$words[2]" == run ]]; then
+                _arguments \
+                    '--rm[Remove guest after exit]' \
+                    '*-e=[Set environment variable]:KEY=VALUE: ' \
+                    '-u=[Run as user]:user: ' \
+                    '-w=[Working directory]:dir: ' \
+                    '--timings[Print stage timings]' \
+                    '1:image: ' \
+                    '*::command: _normal' && ret=0
+            fi
+            ;;
+        (start|daemon)
+            ret=0
+            ;;
+        (*)
+            __kiri_docker_passthrough && ret=0
+            ;;
+    esac
+
+    return ret
+}
+
+_kiri() {
+    local curcontext="$curcontext" state line
+    integer ret=1
+
+    _arguments -C \
+        '(- :)'{-h,--help}'[Print usage]' \
+        '(- :)'{-v,-V,--version}'[Print version without starting daemon]' \
+        '(-): :->command' \
+        '(-)*:: :->option-or-argument' && ret=0
+
+    case $state in
+        (command)
+            __kiri_commands && ret=0
+            ;;
+        (option-or-argument)
+            curcontext=${curcontext%:*:*}:kiri-$words[1]:
+            __kiri_subcommand && ret=0
+            ;;
+    esac
+
+    return ret
+}
+
+_kiri "$@"

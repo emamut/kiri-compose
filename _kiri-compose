@@ -1,0 +1,612 @@
+#compdef kiri-compose
+
+# Description
+# -----------
+#  zsh completion for `kiri compose` (Docker Compose v5 on Kiri)
+#  Based on Oh My Zsh's docker-compose completion and Kiri CLI documentation
+#  (https://github.com/libracoder/kiri)
+
+__kiri-compose_q() {
+    if (( $+commands[kiri] )); then
+        kiri compose 2>/dev/null $compose_options "$@"
+    else
+        docker --context kiri compose 2>/dev/null $compose_options "$@"
+    fi
+}
+
+# Avoid waking a sleeping VM or starting a stopped engine on <TAB> when no
+# relevant containers exist.
+__kiri-compose_engine_allows_ps() {
+    local kind="$1"
+    (( $+commands[kiri] )) || return 0
+
+    local status_json
+    status_json=$(kiri engine status --json 2>/dev/null) || return 1
+    [[ -z "$status_json" || "$status_json" == *'"stopped":true'* ]] && return 1
+
+    case "$kind" in
+        (running)
+            [[ "$status_json" == *'"containers_running":0'* ]] && return 1
+            ;;
+        (stopped)
+            [[ "$status_json" == *'"containers_stopped":0'* ]] && return 1
+            ;;
+        (paused)
+            [[ "$status_json" == *'"containers_running":0'* && "$status_json" == *'"containers_stopped":0'* ]] && return 1
+            ;;
+    esac
+    return 0
+}
+
+# All services defined in the Compose file (parsed locally without waking VM)
+__kiri-compose_services_all() {
+    [[ $PREFIX = -* ]] && return 1
+    local -a services
+    services=(${(f)"$(__kiri-compose_q config --services)"})
+    services=(${services:|words})
+    (( $#services )) || return 1
+    _wanted services expl 'service' compadd -a services
+}
+
+__kiri-compose_ps_services() {
+    [[ $PREFIX = -* ]] && return 1
+    local kind="$1"; shift
+    __kiri-compose_engine_allows_ps "$kind" || return 1
+
+    local -a services
+    services=(${(f)"$(__kiri-compose_q ps --services "$@")"})
+    services=(${services:|words})
+    (( $#services )) || return 1
+    _wanted services expl "${kind} service" compadd -a services
+}
+
+__kiri-compose_services() {
+    __kiri-compose_services_all
+}
+
+__kiri-compose_runningservices() {
+    __kiri-compose_ps_services running --status running
+}
+
+__kiri-compose_pausedservices() {
+    __kiri-compose_ps_services paused --status paused
+}
+
+__kiri-compose_stoppedservices() {
+    __kiri-compose_ps_services stopped -a --status exited --status created
+}
+
+__kiri-compose_commands() {
+    local -a commands_list
+    commands_list=(
+        'attach:Attach local standard input, output, and error streams to a service'\''s running container'
+        'bridge:Convert compose files into another model'
+        'build:Build or rebuild services'
+        'commit:Create a new image from a service container'\''s changes'
+        'config:Parse, resolve and render compose file in canonical format'
+        'cp:Copy files/folders between a service container and the local filesystem'
+        'create:Creates containers for a service'
+        'down:Stop and remove containers, networks'
+        'events:Receive real time events from containers'
+        'exec:Execute a command in a running container'
+        'export:Export a service container'\''s filesystem as a tar archive'
+        'help:Help about any command'
+        'images:List images used by the created containers'
+        'kill:Force stop service containers'
+        'logs:View output from containers'
+        'ls:List running compose projects'
+        'pause:Pause services'
+        'port:List port mappings or print the public port for a specific mapping'
+        'ps:List containers'
+        'publish:Publish compose application'
+        'pull:Pull service images'
+        'push:Push service images'
+        'restart:Restart service containers'
+        'rm:Removes stopped service containers'
+        'run:Run a one-off command on a service'
+        'scale:Scale services'
+        'start:Start services'
+        'stats:Display a live stream of container(s) resource usage statistics'
+        'stop:Stop services'
+        'top:Display the running processes'
+        'unpause:Unpause services'
+        'up:Create and start containers'
+        'version:Show the Docker Compose version information'
+        'volumes:List volumes'
+        'wait:Block until containers of all (or specified) services stop'
+        'watch:Watch build context for service and rebuild/refresh containers when files are updated'
+    )
+    _describe -t kiri-compose-commands 'kiri compose command' commands_list
+}
+
+__kiri-compose_subcommand() {
+    local opts_help opts_dry_run opts_force_recreate opts_no_recreate opts_no_build opts_remove_orphans opts_no_color opts_no_deps opts_wait opts_wait_timeout
+    local -a opts_timeout
+
+    opts_help='(: -)--help[Print usage]'
+    opts_dry_run='--dry-run[Execute command in dry run mode]'
+    opts_force_recreate="(--no-recreate)--force-recreate[Recreate containers even if their configuration and image haven't changed]"
+    opts_no_recreate="(--force-recreate)--no-recreate[If containers already exist, don't recreate them]"
+    opts_no_build="(--build)--no-build[Don't build an image, even if it's missing]"
+    opts_remove_orphans='--remove-orphans[Remove containers for services not defined in the Compose file]'
+    opts_timeout=('(-t --timeout)'{-t,--timeout=}'[Specify a shutdown timeout in seconds]:seconds: ')
+    opts_no_color='--no-color[Produce monochrome output]'
+    opts_no_deps="--no-deps[Don't start linked services]"
+    opts_wait='--wait[Wait for services to be running|healthy]'
+    opts_wait_timeout='--wait-timeout=[Maximum duration in seconds to wait for the project to be running|healthy]:seconds: '
+
+    integer ret=1
+
+    case "$words[1]" in
+        (attach)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--detach-keys=[Override the key sequence for detaching from a container]:keys: ' \
+                '--index=[Index of the container if service has multiple replicas]:index: ' \
+                '--no-stdin[Do not attach STDIN]' \
+                '--sig-proxy[Proxy all received signals to the process]' \
+                '1:running services:__kiri-compose_runningservices' && ret=0
+            ;;
+        (bridge)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '*:args:_files' && ret=0
+            ;;
+        (build)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '*--build-arg=[Set build-time variables for services]:<varname>=<value>: ' \
+                '--builder=[Set builder to use]:builder: ' \
+                '--check[Check build configuration]' \
+                '(-m --memory)'{-m,--memory=}'[Set memory limit for the build container]:bytes: ' \
+                '--no-cache[Do not use cache when building the image]' \
+                '--print[Print equivalent bake file]' \
+                '--provenance=[Add a provenance attestation]:provenance: ' \
+                '--pull[Always attempt to pull a newer version of the image]' \
+                '--push[Push service images]' \
+                '(-q --quiet)'{-q,--quiet}'[Suppress the build output]' \
+                '--sbom=[Add a SBOM attestation]:sbom: ' \
+                '--ssh=[Set SSH authentications used when building service images]:ssh: ' \
+                '--with-dependencies[Also build dependencies (transitively)]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (commit)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(-a --author)'{-a,--author=}'[Author]:author: ' \
+                '*'{-c,--change=}'[Apply Dockerfile instruction to the created image]:instruction: ' \
+                '--index=[Index of the container if service has multiple replicas]:index: ' \
+                '(-m --message)'{-m,--message=}'[Commit message]:message: ' \
+                '(-p --pause)'{-p,--pause}'[Pause container during commit]' \
+                '1:services:__kiri-compose_services' \
+                '2:repository[:tag]: ' && ret=0
+            ;;
+        (config)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--environment[Print environment used for interpolation]' \
+                '--format=[Format the output]:format:(yaml json)' \
+                '--hash=[Print the service config hash, one per line]:services: ' \
+                '--images[Print the image names, one per line]' \
+                '--lock-image-digests[Produces an override file with image digests]' \
+                '--models[Print the model names, one per line]' \
+                '--networks[Print the network names, one per line]' \
+                '--no-consistency[Don'\''t check model consistency]' \
+                '--no-env-resolution[Don'\''t resolve service env files]' \
+                '--no-interpolate[Don'\''t interpolate environment variables]' \
+                '--no-normalize[Don'\''t normalize compose model]' \
+                '--no-path-resolution[Don'\''t resolve file paths]' \
+                '(-o --output)'{-o,--output=}'[Save to file (default to stdout)]:file:_files' \
+                '--profiles[Print the profile names, one per line]' \
+                '(-q --quiet)'{-q,--quiet}'[Only validate the configuration, don'\''t print anything]' \
+                '--resolve-image-digests[Pin image tags to digests]' \
+                '--services[Print the service names, one per line]' \
+                '--variables[Print model variables and default values]' \
+                '--volumes[Print the volume names, one per line]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (cp)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--all[Include containers created by the run command]' \
+                '(-a --archive)'{-a,--archive}'[Archive mode (copy all uid/gid information)]' \
+                '(-L --follow-link)'{-L,--follow-link}'[Always follow symbol link in SRC_PATH]' \
+                '--index=[Index of the container if service has multiple replicas]:index: ' \
+                '1:source:_files' \
+                '2:destination:_files' && ret=0
+            ;;
+        (create)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_force_recreate \
+                $opts_no_recreate \
+                $opts_no_build \
+                "(--no-build)--build[Build images before creating containers]" \
+                '--pull=[Pull image before running]:policy:(always missing never)' \
+                '--quiet-pull[Pull without printing progress information]' \
+                $opts_remove_orphans \
+                '--scale=[Scale SERVICE to NUM instances]:SERVICE=NUM: ' \
+                '(-y --yes)'{-y,--yes}'[Assume "yes" as answer to all prompts]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (down)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_timeout \
+                '--rmi=[Remove images used by services]:type:(local all)' \
+                '(-v --volumes)'{-v,--volumes}'[Remove named volumes declared in the Compose file and anonymous volumes attached to containers]' \
+                $opts_remove_orphans \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (events)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--json[Output events as a stream of json objects]' \
+                '--since=[Show all events created since timestamp]:timestamp: ' \
+                '--until=[Stream events until this timestamp]:timestamp: ' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (exec)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(-d --detach)'{-d,--detach}'[Detached mode: Run command in the background]' \
+                '*'{-e,--env=}'[Set environment variables]:KEY=VAL: ' \
+                '--index=[Index of the container if service has multiple replicas]:index: ' \
+                '(-T --no-tty)'{-T,--no-tty}'[Disable pseudo-TTY allocation]' \
+                '--privileged[Give extended privileges to the process]' \
+                '(-u --user)'{-u,--user=}'[Run the command as this user]:username:_users' \
+                '(-w --workdir)'{-w,--workdir=}'[Path to workdir directory for this command]:workdir: ' \
+                '(-):running services:__kiri-compose_runningservices' \
+                '(-):command: _command_names -e' \
+                '*::arguments: _normal' && ret=0
+            ;;
+        (export)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--index=[Index of the container if service has multiple replicas]:index: ' \
+                '(-o --output)'{-o,--output=}'[Write to a file, instead of STDOUT]:file:_files' \
+                '1:services:__kiri-compose_services' && ret=0
+            ;;
+        (help)
+            _arguments ':subcommand:__kiri-compose_commands' && ret=0
+            ;;
+        (images)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--format=[Format the output]:format:(table json)' \
+                '(-q --quiet)'{-q,--quiet}'[Only display IDs]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (kill)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_remove_orphans \
+                '(-s --signal)'{-s,--signal=}'[SIGNAL to send to the container]:signal:_signals' \
+                '*:running services:__kiri-compose_runningservices' && ret=0
+            ;;
+        (logs)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(-f --follow)'{-f,--follow}'[Follow log output]' \
+                '--index=[Index of the container if service has multiple replicas]:index: ' \
+                $opts_no_color \
+                '--no-log-prefix[Don'\''t print prefix in logs]' \
+                '--since=[Show logs since timestamp]:timestamp: ' \
+                '(-n --tail)'{-n,--tail=}'[Number of lines to show from the end of the logs]:lines: ' \
+                '(-t --timestamps)'{-t,--timestamps}'[Show timestamps]' \
+                '--until=[Show logs before a timestamp]:timestamp: ' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (ls)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(-a --all)'{-a,--all}'[Show all stopped Compose projects]' \
+                '--filter=[Filter output based on conditions provided]:filter: ' \
+                '--format=[Format the output]:format:(table json)' \
+                '(-q --quiet)'{-q,--quiet}'[Only display project names]' && ret=0
+            ;;
+        (pause)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '*:running services:__kiri-compose_runningservices' && ret=0
+            ;;
+        (port)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--index=[Index of the container if service has multiple replicas]:index: ' \
+                '--protocol=[tcp or udp]:protocol:(tcp udp)' \
+                '1:running services:__kiri-compose_runningservices' \
+                '2:port:_ports' && ret=0
+            ;;
+        (ps)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(-a --all)'{-a,--all}'[Show all stopped containers]' \
+                '--filter=[Filter services by a property]:filter: ' \
+                '--format=[Format output using a custom template]:format:(table json)' \
+                '--no-trunc[Don'\''t truncate output]' \
+                '--orphans[Include orphaned services]' \
+                '(-q --quiet)'{-q,--quiet}'[Only display IDs]' \
+                '--services[Display services]' \
+                '*--status=[Filter services by status]:status:(paused restarting removing running dead created exited)' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (publish)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '1:repository[:tag]: ' && ret=0
+            ;;
+        (pull)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--ignore-buildable[Ignore images that can be built]' \
+                '--ignore-pull-failures[Pull what it can and ignores images with pull failures]' \
+                '--include-deps[Also pull services declared as dependencies]' \
+                '--policy=[Apply pull policy]:policy:(missing always)' \
+                '(-q --quiet)'{-q,--quiet}'[Pull without printing progress information]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (push)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--ignore-missing[Skip images that are not available locally]' \
+                '--include-deps[Also push images of services declared as dependencies]' \
+                '(-q --quiet)'{-q,--quiet}'[Push without printing progress information]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (restart)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_no_deps \
+                $opts_timeout \
+                '*:running services:__kiri-compose_runningservices' && ret=0
+            ;;
+        (rm)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(-f --force)'{-f,--force}"[Don't ask to confirm removal]" \
+                '(-s --stop)'{-s,--stop}'[Stop the containers, if required, before removing]' \
+                '(-v --volumes)'{-v,--volumes}'[Remove any anonymous volumes attached to containers]' \
+                '*:stopped services:__kiri-compose_stoppedservices' && ret=0
+            ;;
+        (run)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_no_deps \
+                '--build[Build image before starting container]' \
+                '*--cap-add=[Add Linux capabilities]:capability: ' \
+                '*--cap-drop=[Drop Linux capabilities]:capability: ' \
+                '(-d --detach)'{-d,--detach}'[Run container in background and print container ID]' \
+                '--entrypoint=[Override the entrypoint of the image]:entrypoint: ' \
+                '*'{-e,--env=}'[Set environment variables]:KEY=VAL: ' \
+                '*--env-from-file=[Set environment variables from file]:file:_files' \
+                '(-i --interactive)'{-i,--interactive}'[Keep STDIN open even if not attached]' \
+                '*'{-l,--label=}'[Add or override a label]:KEY=VAL: ' \
+                '--name=[Assign a name to the container]:name: ' \
+                '--no-recreate[If dependent containers already exist, don'\''t recreate them]' \
+                '(-T --no-tty)'{-T,--no-tty}'[Disable pseudo-TTY allocation]' \
+                '*'{-p,--publish=}'[Publish a container'\''s port(s) to the host]:port: ' \
+                '--pull=[Pull image before running]:policy:(always missing never)' \
+                '(-q --quiet)'{-q,--quiet}'[Don'\''t print anything to STDOUT]' \
+                '--quiet-build[Suppress progress output from the build process]' \
+                '--quiet-pull[Pull without printing progress information]' \
+                $opts_remove_orphans \
+                '--rm[Automatically remove the container when it exits]' \
+                '(-P --service-ports)'{-P,--service-ports}"[Run command with all service's ports enabled and mapped to the host]" \
+                '--use-aliases[Use the service'\''s network useAliases in the network(s) the container connects to]' \
+                '(-u --user)'{-u,--user=}'[Run as specified username or uid]:username:_users' \
+                '*'{-v,--volume=}'[Bind mount a volume]:volume: ' \
+                '(-w --workdir)'{-w,--workdir=}'[Working directory inside the container]:workdir: ' \
+                '(-):services:__kiri-compose_services' \
+                '(-):command: _command_names -e' \
+                '*::arguments: _normal' && ret=0
+            ;;
+        (scale)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_no_deps \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (start)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_wait \
+                $opts_wait_timeout \
+                '*:stopped services:__kiri-compose_stoppedservices' && ret=0
+            ;;
+        (stats)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--aggregate[Show one line per project, summing resource usage]' \
+                '(-a --all)'{-a,--all}'[Show all containers (default shows just running)]' \
+                '--all-projects[Show containers of all projects]' \
+                '--format=[Format output using a custom template]:format:(table json)' \
+                '--no-stream[Disable streaming stats and only pull the first result]' \
+                '--no-trunc[Do not truncate output]' \
+                '*:running services:__kiri-compose_runningservices' && ret=0
+            ;;
+        (stop)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                $opts_timeout \
+                '*:running services:__kiri-compose_runningservices' && ret=0
+            ;;
+        (top)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '*:running services:__kiri-compose_runningservices' && ret=0
+            ;;
+        (unpause)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '*:paused services:__kiri-compose_pausedservices' && ret=0
+            ;;
+        (up)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(--abort-on-container-exit --abort-on-container-failure -d --detach)'{-d,--detach}'[Detached mode: Run containers in the background]' \
+                "(-d --detach)--abort-on-container-exit[Stops all containers if any container was stopped]" \
+                "(-d --detach)--abort-on-container-failure[Stops all containers if any container exited with failure]" \
+                '--always-recreate-deps[Recreate dependent containers]' \
+                '*--attach=[Restrict attaching to the specified services]:service:__kiri-compose_services' \
+                "(-d --detach)--attach-dependencies[Automatically attach to log output of dependent services]" \
+                "(--no-build)--build[Build images before starting containers]" \
+                '--exit-code-from=[Return the exit code of the selected service container]:service:__kiri-compose_services' \
+                $opts_force_recreate \
+                '(-d --detach)--menu[Enable interactive shortcuts when running attached]' \
+                '*--no-attach=[Do not attach (stream logs) to the specified services]:service:__kiri-compose_services' \
+                $opts_no_build \
+                $opts_no_color \
+                $opts_no_deps \
+                '--no-log-prefix[Don'\''t print prefix in logs]' \
+                $opts_no_recreate \
+                '--no-start[Don'\''t start the services after creating them]' \
+                '--pull=[Pull image before running]:policy:(always missing never)' \
+                '--quiet-build[Suppress the build output]' \
+                '--quiet-pull[Pull without printing progress information]' \
+                $opts_remove_orphans \
+                '(-V --renew-anon-volumes)'{-V,--renew-anon-volumes}'[Recreate anonymous volumes instead of retrieving data]' \
+                '--scale=[Scale SERVICE to NUM instances]:SERVICE=NUM: ' \
+                $opts_timeout \
+                '--timestamps[Show timestamps]' \
+                $opts_wait \
+                $opts_wait_timeout \
+                '(-w --watch)'{-w,--watch}'[Watch source code and rebuild/refresh containers when files are updated]' \
+                '(-y --yes)'{-y,--yes}'[Assume "yes" as answer to all prompts]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (version)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '(-f --format)'{-f,--format=}'[Format the output]:format:(pretty json)' \
+                '--short[Shows only Compose'\''s version number]' && ret=0
+            ;;
+        (volumes)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--format=[Format output using a custom template]:format:(table json)' \
+                '(-q --quiet)'{-q,--quiet}'[Only display volume names]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (wait)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--down-project[Drops project when the first container stops]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (watch)
+            _arguments \
+                $opts_help \
+                $opts_dry_run \
+                '--no-up[Do not build & start services before watching]' \
+                '--prune[Prune dangling images on rebuild]' \
+                '--quiet[Hide build output]' \
+                '*:services:__kiri-compose_services' && ret=0
+            ;;
+        (*)
+            _message 'Unknown subcommand' && ret=1
+            ;;
+    esac
+
+    return ret
+}
+
+_kiri-compose() {
+    local curcontext="$curcontext" state line
+    integer ret=1
+    typeset -A opt_args
+
+    _arguments -C \
+        '(- :)'{-h,--help}'[Get help]' \
+        '--all-resources[Include all resources, even those not used by services]' \
+        '--ansi=[Control when to print ANSI control characters]:when:(never always auto)' \
+        '--compatibility[Run compose in backward compatibility mode]' \
+        '--dry-run[Execute command in dry run mode]' \
+        '*--env-file=[Specify an alternate environment file]:env file:_files' \
+        '*'{-f,--file=}'[Specify an alternate compose file]:compose file:_files -g "*.(yml|yaml)"' \
+        '--parallel=[Control max parallelism, -1 for unlimited]:parallelism: ' \
+        '*--profile=[Specify a profile to enable]:profile: ' \
+        '--progress=[Set type of progress output]:progress:(auto tty plain json quiet)' \
+        '--project-directory=[Specify an alternate working directory]:directory:_directories' \
+        '(-p --project-name)'{-p,--project-name=}'[Specify an alternate project name]:project name: ' \
+        '(-): :->command' \
+        '(-)*:: :->option-or-argument' && ret=0
+
+    local -a relevant_compose_flags relevant_compose_repeatable_flags compose_options
+    relevant_compose_flags=(
+        '--env-file'
+        '--file' '-f'
+        '--profile'
+        '--project-directory'
+        '--project-name' '-p'
+    )
+    relevant_compose_repeatable_flags=(
+        '--env-file'
+        '--file' '-f'
+        '--profile'
+    )
+
+    local k value
+    local -a values
+    for k in "${(@k)opt_args}"; do
+        if [[ -n "${relevant_compose_flags[(r)$k]}" ]]; then
+            if [[ -n "${relevant_compose_repeatable_flags[(r)$k]}" ]]; then
+                values=("${(@s/:/)opt_args[$k]}")
+                for value in $values; do
+                    compose_options+=("$k" "$value")
+                done
+            else
+                compose_options+=("$k")
+                [[ -n "$opt_args[$k]" ]] && compose_options+=("$opt_args[$k]")
+            fi
+        fi
+    done
+
+    case $state in
+        (command)
+            __kiri-compose_commands && ret=0
+            ;;
+        (option-or-argument)
+            curcontext=${curcontext%:*:*}:kiri-compose-$words[1]:
+            __kiri-compose_subcommand && ret=0
+            ;;
+    esac
+
+    return ret
+}
+
+_kiri-compose "$@"
