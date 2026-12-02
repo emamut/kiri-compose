@@ -10,13 +10,19 @@ It provides:
 
 ## Installation
 
-Add `kiri-compose` to the `plugins` array in your `~/.zshrc`:
+1. Clone this repository into your Oh My Zsh `custom/plugins` directory:
+
+```zsh
+git clone https://github.com/emamut/kiri-compose ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/kiri-compose
+```
+
+2. Add `kiri-compose` to the `plugins` array in your `~/.zshrc`:
 
 ```zsh
 plugins=(... kiri-compose)
 ```
 
-Then reload your shell:
+3. Reload your shell:
 
 ```zsh
 exec zsh
